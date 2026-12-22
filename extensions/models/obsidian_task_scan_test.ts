@@ -655,5 +655,6 @@ Deno.test("manifest is public, ships the workflow and depends on @swamp/typesafe
   assertEquals(manifest.workflows, [
     "workflow-obsidian-task-scan.yaml",
     "workflow-obsidian-task-scan-candidates.yaml",
+    "workflow-obsidian-task-scan-top.yaml",
   ]);
 });

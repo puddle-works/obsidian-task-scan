@@ -1,7 +1,7 @@
 manifestVersion: 1
 name: "@puddleworks/obsidian-task-scan"
-version: "2026.11.10.1"
-description: "Find the open tasks in an Obsidian vault that a swamp extension could do, using Jev to classify them, and log each one no extension covers in Capture."
+version: "2026.12.22.1"
+description: "Find the open tasks in an Obsidian vault that a swamp extension could do, using Jev to classify them, and log each one no extension covers in Capture. Also answers which open tasks are due or scheduled for tomorrow, highest priority first, without a model."
 repository: "https://github.com/puddle-works/obsidian-task-scan"
 license: MIT
 visibility: public
@@ -17,6 +17,7 @@ models:
 workflows:
   - workflow-obsidian-task-scan.yaml
   - workflow-obsidian-task-scan-candidates.yaml
+  - workflow-obsidian-task-scan-top.yaml
 dependencies:
   - "@swamp/typesafe-ai"
   - "@puddleworks/capture"

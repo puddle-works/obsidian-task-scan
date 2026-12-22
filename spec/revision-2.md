@@ -2,7 +2,7 @@
 
 Request: Capture #2 in puddleworks-desk (id `6d47d38e-10cd-4b9a-991d-2e5a272be6b7`; version 1 was agreed at http://localhost:3001/requests/6d47d38e-10cd-4b9a-991d-2e5a272be6b7)
 
-**Reason for the change:** The owner wants the tasks a swamp extension could do found and logged in Capture, not a list of every open task: v1 on the TechWork vault listed 419 tasks, nearly all personal to-dos.
+**Reason for the change:** The owner wants the tasks a swamp extension could do found and logged in Capture, not a list of every open task: v1 on the owner's vault listed 419 tasks, nearly all personal to-dos.
 
 To agree it, in puddleworks-desk: `revise` request #2, write `revision-2.json`'s `content` with `edit_specification`, `propose` it, and the outcome owner `agree`s it. Generated from `revision-2.json`.
 

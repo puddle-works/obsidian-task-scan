@@ -5,7 +5,7 @@
     "url": "http://localhost:3001/requests/6d47d38e-10cd-4b9a-991d-2e5a272be6b7"
   },
   "basedOnVersion": 1,
-  "reason": "The owner wants the tasks a swamp extension could do found and logged in Capture, not a list of every open task: v1 on the TechWork vault listed 419 tasks, nearly all personal to-dos.",
+  "reason": "The owner wants the tasks a swamp extension could do found and logged in Capture, not a list of every open task: v1 on the owner's vault listed 419 tasks, nearly all personal to-dos.",
   "content": {
     "problemStatement": "Manually reviewing an Obsidian vault to spot tasks or recurring frustrations that could be turned into puddle requests is slow and easy to miss. A list of every open task does not help: on the owner's main vault it is over 400 lines, nearly all personal to-dos, and the few tasks a swamp extension could do are buried in it.",
     "desiredOutcome": "Once a week, the open tasks in an Obsidian vault that a swamp extension could do are picked out, checked against the extensions that already exist, and each new one is logged in Capture as a draft request with the file and line it came from.",

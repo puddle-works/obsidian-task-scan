@@ -1,0 +1,40 @@
+id: c9028af4-7ddf-4573-8af4-f31272f4d76a
+name: "@puddleworks/obsidian-task-scan-top"
+description: >-
+  Say which open tasks are due or scheduled for tomorrow, highest priority
+  first. The puddlerouterRecipe tag is the recipe puddlerouter reads: the
+  phrases it matches and the data to show. It calls the same method as this
+  workflow's one step, so running this workflow by hand gives the same answer.
+  It reads the notes and changes none.
+version: 1
+tags:
+  maxReruns: "3"
+  maxWallClock: "1m"
+  puddlerouterRecipe: '{"id":"obsidian-task-scan-top","extension":"@puddleworks/obsidian-task-scan","pattern":"^show me tomorrow[''’]?s top ([1-9]|[1-4][0-9]|50) tasks?(?: ?[?.!]+)?$","dataName":"top","inputs":{"count":{"capture":1,"as":"int"}},"each":{"path":"blocks","line":"{text}"},"template":"{lines}","empty":"No tasks are due or scheduled for tomorrow.","source":{"url":"http://127.0.0.1:3002/requests/93249d02-1b63-4229-8d98-f55a3891dd9a","version":2}}'
+inputs:
+  type: object
+  properties:
+    count:
+      type: integer
+      minimum: 1
+      maximum: 50
+      description: "How many tasks to list at most, from 1 to 50."
+  required:
+    - count
+jobs:
+  - name: main
+    description: "Read the tasks folder once and build the answer."
+    dependsOn: []
+    weight: 0
+    steps:
+      - name: top
+        description: "Tomorrow's top tasks, with what could not be read."
+        dependsOn: []
+        weight: 0
+        allowFailure: false
+        task:
+          type: model_method
+          modelIdOrName: obsidian-task-scan-model
+          methodName: top
+          inputs:
+            count: ${{ inputs.count }}

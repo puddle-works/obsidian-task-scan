@@ -71,7 +71,8 @@ same name. The classifier is the published `@swamp/typesafe-ai`, pulled through
   version they review.
 - `spec/` holds the agreed outcome specs (versions 1, 2 and 3) and revision 2,
   the proposal version 2 was agreed from. Names in them are "the user" and
-  emails are blank; `specHash` is as exported.
+  emails are blank; `specHash` is as exported. `spec/requests/<id>/` holds the
+  agreed spec of each later request.
 
 [adr]: https://github.com/puddle-works/puddleworks-apps/blob/main/docs/adr/ADR-004-one-repo-per-puddle.md
 
@@ -84,15 +85,22 @@ Spec: Capture request #2 (`6d47d38e-10cd-4b9a-991d-2e5a272be6b7`), version 3, ha
 agreed in [spec/outcome-spec.v3.json](spec/outcome-spec.v3.json). Version 1, which the
 Factory built the first draft from, is in [spec/outcome-spec.v1.json](spec/outcome-spec.v1.json).
 
+A second request added `top`: Capture request #20 (`93249d02-1b63-4229-8d98-f55a3891dd9a`), version 2, hash `007024c24cf34c0827f26c2a97c21db7ebbd27521d9b5d82e69be66145c970a3`,
+agreed in [spec/requests/93249d02-1b63-4229-8d98-f55a3891dd9a/outcome-spec.v2.json](spec/requests/93249d02-1b63-4229-8d98-f55a3891dd9a/outcome-spec.v2.json).
+
 ## Bounded purpose
 
 Each week, pick out the open tasks in an Obsidian vault that a swamp extension
 could do, check them against existing extensions, and log each new one in
 Capture as a draft request with its file and line.
 
+When asked, say which open tasks in the vault's tasks folder are due or
+scheduled for tomorrow, highest priority first, without calling a model.
+
 ## Inputs (the run form)
 
 - `folder` (string, empty) — Subfolder of the vault to scan, relative to the vault root. Empty scans the whole vault.
+- `count` (whole number from 1 to 50, no default; `top` only) — How many tasks to list at most.
 
 ## Settings (set once per model instance)
 
@@ -110,6 +118,8 @@ Capture as a draft request with its file and line.
   `http://127.0.0.1:3002`).
 - `matchThreshold` — Least confidence in Jev's pick of an extension for a
   candidate to count as covered (default 0.5).
+- `tasksFolder` — Folder of the vault that `top` reads, with its subfolders
+  (default `tasks`).
 
 The workflow also runs a `jev` instance of `@swamp/typesafe-ai`, whose API key
 comes from a swamp vault, and calls `create_request` on the Capture behavior
@@ -130,12 +140,23 @@ candidates, each with its note path, line, text and outcome, and when that scan
 ran. It reads the `logged` data and starts no scan. Its recipe is
 `workflows/workflow-obsidian-task-scan-candidates.yaml`.
 
+The `top` method reads the tasks folder when asked and gives up to `count` tasks
+with text, note path, priority and dates, how many matched, how many recurring
+ones were left out, and how many files and folders could not be read. `run`'s
+rules for daily notes and `excludeFolders` don't apply to it: whatever it can't
+read is counted, never passed over. A note that is only in iCloud is not opened.
+Its recipe is `workflows/workflow-obsidian-task-scan-top.yaml`; the whole answer
+is one item of `blocks`, because the engine shows 20 items at most and shows
+`empty` only when there are none.
+
 ## Out of scope
 
 - Editing the vault
 - Proposing, agreeing or building the requests it logs
 - Merging similar tasks
-- Done or in-progress tasks
+- Done or in-progress tasks (the scan; `top` lists tasks in progress)
+- For `top`: overdue or undated tasks, listing recurring tasks, downloading
+  files from iCloud, and changing any task
 
 Anything on this list, or anything beyond the purpose above, needs a new
 spec. Do not add it here, and do not add permissions or secrets the

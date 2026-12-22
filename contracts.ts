@@ -13,6 +13,7 @@ export const CONTRACTS: Contracts = {
       matched: "matched",
       logged: "logged",
       candidates: "candidates",
+      top: "top",
     },
   },
 };

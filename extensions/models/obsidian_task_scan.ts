@@ -15,7 +15,11 @@
  * `candidates` answers which tasks a swamp extension could do from the latest
  * `log`, so the router's recipe needn't run a scan. It doesn't start one.
  *
- * Output: every task with its file, line, classification, confidence and
+ * `top` answers which open tasks are due or scheduled for tomorrow, highest
+ * priority first. It reads the vault's tasks folder when asked, and calls no
+ * model.
+ *
+ * Output of a scan: every task with its file, line, classification, confidence and
  * outcome: logged (with the Capture link), matched, skipped or failed.
  *
  * Out of scope (spec revision 2):
@@ -50,6 +54,9 @@ export const GlobalArgsSchema = z.object({
   ),
   matchThreshold: z.number().min(0).max(1).default(0.5).describe(
     "Least confidence in Jev's pick of an extension for the candidate to count as covered, and not be logged.",
+  ),
+  tasksFolder: z.string().min(1).default("tasks").describe(
+    "Folder of the vault that top reads tomorrow's tasks from, with its subfolders, relative to the vault root.",
   ),
 });
 /** The settings as given, before defaults apply. */
@@ -162,38 +169,60 @@ export async function run(
     !excluded.some((f) => path === f || path.startsWith(`${f}/`))
   ).sort();
   const tasks: Task[] = [];
-  const taskLine = /^\s*(?:[-*+]|\d+[.)])\s+\[ \]\s+(.*\S)\s*$/;
   for (const path of notes) {
-    const lines = (await Deno.readTextFile(`${root}/${path}`)).split("\n");
-    let fence: "```" | "~~~" | undefined;
-    let heading: string | undefined;
-    for (let index = 0; index < lines.length; index++) {
-      const line = lines[index].replace(/\r$/, "");
-      const marker = /^\s*(```|~~~)/.exec(line)?.[1] as
-        | "```"
-        | "~~~"
-        | undefined;
-      if (marker && (!fence || marker === fence)) {
-        fence = fence ? undefined : marker;
-        continue;
-      }
-      if (fence) continue;
-      const title = HEADING.exec(line)?.[1].trim();
-      if (title) {
-        heading = title;
-        continue;
-      }
-      const match = taskLine.exec(line);
-      if (match) {
-        const { text, recurrence } = splitTasksFields(match[1].trim());
-        const task: Task = { path, line: index + 1, text };
-        if (heading) task.heading = heading;
-        if (recurrence) task.recurrence = recurrence;
-        tasks.push(task);
-      }
+    const note = await Deno.readTextFile(`${root}/${path}`);
+    for (const { line, raw, heading } of taskLines(note, " ")) {
+      const { text, recurrence } = splitTasksFields(raw);
+      const task: Task = { path, line, text };
+      if (heading) task.heading = heading;
+      if (recurrence) task.recurrence = recurrence;
+      tasks.push(task);
     }
   }
   return tasks;
+}
+
+/** A list item with a one-character checkbox: its mark, then its text. */
+const TASK_LINE = /^\s*(?:[-*+]|\d+[.)])\s+\[(.)\]\s+(.*\S)\s*$/u;
+
+/** A task line of a note, as written. */
+interface TaskLine {
+  /** 1-based line number. */
+  line: number;
+  /** The character in the checkbox. */
+  mark: string;
+  /** The text after the checkbox, trimmed, Obsidian Tasks fields included. */
+  raw: string;
+  /** The nearest heading above it, if there is one. */
+  heading?: string;
+}
+
+/** The task lines of a note with one of these marks, outside code fences. */
+function* taskLines(note: string, marks: string): Generator<TaskLine> {
+  const lines = note.split("\n");
+  let fence: "```" | "~~~" | undefined;
+  let heading: string | undefined;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index].replace(/\r$/, "");
+    const marker = /^\s*(```|~~~)/.exec(line)?.[1] as
+      | "```"
+      | "~~~"
+      | undefined;
+    if (marker && (!fence || marker === fence)) {
+      fence = fence ? undefined : marker;
+      continue;
+    }
+    if (fence) continue;
+    const title = HEADING.exec(line)?.[1].trim();
+    if (title) {
+      heading = title;
+      continue;
+    }
+    const match = TASK_LINE.exec(line);
+    if (match && marks.includes(match[1])) {
+      yield { line: index + 1, mark: match[1], raw: match[2].trim(), heading };
+    }
+  }
 }
 
 /** Emoji that start an Obsidian Tasks field, each optionally followed by U+FE0F. */
@@ -974,8 +1003,417 @@ export function candidatesAnswer(
   return { answer: lines.join("\n"), tasks: count, scannedAt: scan.loggedAt };
 }
 
+/** Arguments for `top`: how many tasks to list at most. */
+export const TopArgsSchema = z.object({
+  count: z.number().int().min(1).max(50).describe(
+    "How many tasks to list at most, from 1 to 50.",
+  ),
+});
+/** Arguments for `top`. */
+export type TopArgs = z.infer<typeof TopArgsSchema>;
+
+/** The Obsidian Tasks priorities, highest first; no marker sits below medium. */
+export const PRIORITIES = [
+  "highest",
+  "high",
+  "medium",
+  "none",
+  "low",
+  "lowest",
+] as const;
+
+/** One open task due or scheduled for tomorrow. */
+export const TopTaskSchema = z.object({
+  /** Path of the note, relative to the vault root, with "/" separators. */
+  path: z.string(),
+  /** 1-based line number of the task in the note. */
+  line: z.number().int().min(1),
+  /** The task text, without Obsidian Tasks fields. */
+  text: z.string().min(1),
+  priority: z.enum(PRIORITIES),
+  /** Marked `[/]` rather than `[ ]`. */
+  inProgress: z.boolean(),
+  due: z.iso.date().optional(),
+  scheduled: z.iso.date().optional(),
+});
+/** One open task due or scheduled for tomorrow. */
+export type TopTask = z.infer<typeof TopTaskSchema>;
+
+/** What `top` stores: tomorrow's top tasks, what could not be read, and the answer. */
+export const TopSchema = z.object({
+  /** The day asked about: tomorrow, when it was asked. */
+  date: z.iso.date(),
+  /** How many tasks were asked for. */
+  asked: z.number().int(),
+  /** How many tasks matched, listed or not, leaving out recurring ones. */
+  matched: z.number().int().min(0),
+  tasks: z.array(TopTaskSchema),
+  /** Recurring tasks for that day, which are never listed. */
+  recurring: z.number().int().min(0),
+  files: z.object({
+    read: z.number().int().min(0),
+    total: z.number().int().min(0),
+    /** Files not read because they are only in iCloud. */
+    onlyInCloud: z.number().int().min(0),
+  }),
+  foldersNotOpened: z.number().int().min(0),
+  /** The whole answer as one block; none when everything was read and nothing is due. */
+  blocks: z.array(z.object({ text: z.string() })),
+  answeredAt: z.iso.datetime(),
+});
+/** The `top` resource. */
+export type Top = z.infer<typeof TopSchema>;
+
+/** The part of a file's details the iCloud rule needs. */
+export type FileInfo = Pick<Deno.FileInfo, "size" | "blocks">;
+
+/** How `top` reaches the files. Tests swap parts of it to make reads fail. */
+export interface VaultFiles {
+  /** A folder's entries. */
+  list: (path: string) => Promise<Deno.DirEntry[]>;
+  /** A file's details, following a link. */
+  stat: (path: string) => Promise<Deno.FileInfo>;
+  /** A file's text. */
+  read: (path: string) => Promise<string>;
+  /** Whether a file is only in iCloud, so that reading it would download it. */
+  onlyInCloud: (info: FileInfo) => boolean;
+}
+
+/**
+ * Whether a file is only in iCloud. macOS then keeps its size but no blocks on
+ * disk. Other systems may store a small file without blocks, so there it means
+ * nothing.
+ */
+export function onlyInCloud(
+  info: FileInfo,
+  os: string = Deno.build.os,
+): boolean {
+  return os === "darwin" && info.size > 0 && info.blocks === 0;
+}
+
+/** The real files. */
+export const localFiles: VaultFiles = {
+  list: (path) => Array.fromAsync(Deno.readDir(path)),
+  stat: (path) => Deno.stat(path),
+  read: (path) => Deno.readTextFile(path),
+  onlyInCloud: (info) => onlyInCloud(info),
+};
+
+/** What `top` takes from around it: the time, the time zone and the files. */
+export interface TopEnv {
+  now: Date;
+  /** An IANA name, such as Europe/London: it decides which day tomorrow is. */
+  timeZone: string;
+  files: VaultFiles;
+}
+
+/**
+ * Tomorrow's date in a time zone, as YYYY-MM-DD. It steps the calendar date,
+ * because a day with a clock change isn't 24 hours long.
+ */
+export function tomorrowIn(now: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+  }).formatToParts(now);
+  const part = (type: string) =>
+    Number(parts.find((p) => p.type === type)?.value);
+  return new Date(Date.UTC(part("year"), part("month") - 1, part("day") + 1))
+    .toISOString().slice(0, 10);
+}
+
+/** What was found under the tasks folder, before any note is read. */
+interface NoteList {
+  /** Vault-relative paths of the notes to read. */
+  notes: string[];
+  /** Notes that are links, which are not followed. */
+  linked: number;
+  /** Hidden stubs that macOS before 14 leaves for notes only in iCloud. */
+  stubs: number;
+  foldersNotOpened: number;
+}
+
+const CLOUD_STUB = /^\..+\.md\.icloud$/;
+
+/**
+ * List every visible note under a folder, without leaving any out silently:
+ * whatever can't be followed or opened is counted. Throws only if the folder
+ * itself can't be listed.
+ */
+async function listAllNotes(
+  root: string,
+  folder: string,
+  files: VaultFiles,
+): Promise<NoteList> {
+  const found: NoteList = {
+    notes: [],
+    linked: 0,
+    stubs: 0,
+    foldersNotOpened: 0,
+  };
+  const at = (rel: string) => rel ? `${root}/${rel}` : root;
+  const visit = async (rel: string, entries: Deno.DirEntry[]) => {
+    for (const entry of entries) {
+      const path = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.name.startsWith(".")) {
+        if (CLOUD_STUB.test(entry.name)) found.stubs++;
+      } else if (entry.isSymlink) {
+        let isFolder = false;
+        try {
+          isFolder = (await files.stat(at(path))).isDirectory;
+        } catch {
+          // A broken link: its name says whether it was meant to be a note.
+        }
+        if (isFolder) found.foldersNotOpened++;
+        else if (entry.name.endsWith(".md")) found.linked++;
+      } else if (entry.isDirectory) {
+        let inside: Deno.DirEntry[];
+        try {
+          inside = await files.list(at(path));
+        } catch {
+          found.foldersNotOpened++;
+          continue;
+        }
+        await visit(path, inside);
+      } else if (entry.name.endsWith(".md")) {
+        found.notes.push(path);
+      }
+    }
+  };
+  await visit(folder, await files.list(at(folder)));
+  found.notes.sort();
+  return found;
+}
+
+/** The tasks folder relative to the vault root; "" is the vault itself. */
+async function tasksFolderIn(root: string, setting: string): Promise<string> {
+  const parts = setting.split("/").filter((p) => p && p !== ".");
+  const outside = new Error(
+    "The tasksFolder setting must name a folder inside the vault, not a link or a path out of it.",
+  );
+  if (setting.startsWith("/") || parts.includes("..")) throw outside;
+  let path = root;
+  try {
+    for (const part of parts) {
+      path += `/${part}`;
+      if ((await Deno.lstat(path)).isSymlink) throw outside;
+    }
+    if (!(await Deno.stat(path)).isDirectory) throw new Deno.errors.NotFound();
+  } catch (e) {
+    if (
+      e instanceof Deno.errors.NotFound ||
+      e instanceof Deno.errors.NotADirectory
+    ) {
+      throw new Error(
+        "There is no such folder in the vault: check the vaultPath and tasksFolder settings.",
+      );
+    }
+    throw e;
+  }
+  return parts.join("/");
+}
+
+const PRIORITY_MARKS: Record<string, TopTask["priority"]> = {
+  "🔺": "highest",
+  "⏫": "high",
+  "🔼": "medium",
+  "🔽": "low",
+  "⏬": "lowest",
+};
+
+/** The last date after a marker, which is the one Obsidian Tasks goes by. */
+function dateAfter(mark: string, raw: string): string | undefined {
+  const dates = raw.matchAll(
+    new RegExp(`${mark}\\uFE0F?\\s*(\\d{4}-\\d{2}-\\d{2})`, "gu"),
+  );
+  const date = [...dates].at(-1)?.[1];
+  return date && z.iso.date().safeParse(date).success ? date : undefined;
+}
+
+/**
+ * Find the open and in-progress tasks due or scheduled for tomorrow in the
+ * vault's tasks folder, highest priority first, and build the answer. It reads
+ * the notes as they are now and changes none.
+ */
+export async function top(
+  args: TopArgs,
+  settings: GlobalArgs,
+  env: TopEnv,
+): Promise<Omit<Top, "answeredAt">> {
+  const { files } = env;
+  const root = settings.vaultPath.replace(/\/+$/, "");
+  const folder = await tasksFolderIn(
+    root,
+    GlobalArgsSchema.parse(settings).tasksFolder,
+  );
+  const date = tomorrowIn(env.now, env.timeZone);
+
+  let list: NoteList | undefined;
+  try {
+    list = await listAllNotes(root, folder, files);
+  } catch {
+    // The folder exists but can't be listed: the answer says so.
+  }
+  const matched: TopTask[] = [];
+  let recurring = 0;
+  let read = 0;
+  let cloud = list?.stubs ?? 0;
+  for (const path of list?.notes ?? []) {
+    let note: string;
+    try {
+      if (files.onlyInCloud(await files.stat(`${root}/${path}`))) {
+        cloud++;
+        continue;
+      }
+      note = await files.read(`${root}/${path}`);
+    } catch {
+      continue;
+    }
+    read++;
+    for (const { line, mark, raw } of taskLines(note, " /")) {
+      const due = dateAfter("📅", raw);
+      const scheduled = dateAfter("⏳", raw);
+      if (due !== date && scheduled !== date) continue;
+      const { text, recurrence } = splitTasksFields(raw);
+      if (recurrence || raw.includes("🔁")) {
+        recurring++;
+        continue;
+      }
+      const marker = [...raw.matchAll(/🔺|⏫|🔼|🔽|⏬/gu)].at(-1)?.[0];
+      matched.push({
+        path,
+        line,
+        text,
+        priority: marker ? PRIORITY_MARKS[marker] : "none",
+        inProgress: mark === "/",
+        ...(due ? { due } : {}),
+        ...(scheduled ? { scheduled } : {}),
+      });
+    }
+  }
+  // The sort is stable, so equal tasks stay in file and line order.
+  matched.sort((a, b) =>
+    PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority) ||
+    Number(b.inProgress) - Number(a.inProgress)
+  );
+  const facts = {
+    date,
+    asked: args.count,
+    matched: matched.length,
+    tasks: matched.slice(0, args.count),
+    recurring,
+    files: {
+      read,
+      total: list ? list.notes.length + list.linked + list.stubs : 0,
+      onlyInCloud: cloud,
+    },
+    foldersNotOpened: list?.foldersNotOpened ?? 1,
+  };
+  const text = list
+    ? topAnswer(facts)
+    : "The tasks folder could not be opened, so tomorrow's tasks are not known.";
+  return { ...facts, blocks: text ? [{ text }] : [] };
+}
+
+/** "1 file" or "2 files". */
+function plural(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}
+
+function topLine(task: TopTask, index: number): string {
+  const details = [
+    ...(task.inProgress ? ["in progress"] : []),
+    task.path,
+    ...(task.due ? [`due ${task.due}`] : []),
+    ...(task.scheduled ? [`scheduled ${task.scheduled}`] : []),
+  ];
+  const priority = task.priority === "none" ? "no priority" : task.priority;
+  return `${index + 1}. [${priority}] ${task.text} (${details.join(", ")})`;
+}
+
+/**
+ * The answer in words, or "" when everything was read and nothing is due: the
+ * recipe then shows its agreed `empty` text. It never says nothing is due when
+ * something could not be read.
+ */
+function topAnswer(facts: Omit<Top, "answeredAt" | "blocks">): string {
+  const { date, asked, matched, tasks, recurring, files } = facts;
+  const unread = files.total - files.read;
+  const folders = facts.foldersNotOpened;
+  const cloudHint = files.onlyInCloud
+    ? ` ${files.onlyInCloud} ${
+      files.onlyInCloud === 1 ? "is" : "are"
+    } only in iCloud.`
+    : "";
+  const lines: string[] = [];
+  const recurringLine = recurring
+    ? [
+      `${plural(recurring, "recurring task")} due or scheduled for tomorrow ${
+        recurring === 1 ? "is" : "are"
+      } not listed.`,
+    ]
+    : [];
+
+  if (matched) {
+    const order = "highest priority first";
+    const some = `${plural(matched, "open task")} ${
+      matched === 1 ? "is" : "are"
+    } due or scheduled for tomorrow (${date})`;
+    lines.push(
+      matched > asked
+        ? `${asked} of ${matched} open tasks due or scheduled for tomorrow (${date}), ${order}:`
+        : matched < asked
+        ? `${some}, not ${asked}:`
+        : `${some}, ${order}:`,
+      ...tasks.map(topLine),
+      ...recurringLine,
+    );
+    if (unread) {
+      lines.push(
+        `${unread} of ${
+          plural(files.total, "file")
+        } could not be read, so tasks may be missing.${cloudHint}`,
+      );
+    }
+  } else {
+    const none = recurring ? "No other tasks" : "No tasks";
+    lines.push(...recurringLine);
+    if (unread && !files.read) {
+      lines.push(
+        `None of the ${
+          plural(files.total, "file")
+        } could be read, so tomorrow's tasks are not known.${cloudHint}`,
+      );
+    } else if (unread) {
+      lines.push(
+        `${none} due or scheduled for tomorrow were found in the ${files.read} of ${
+          plural(files.total, "file")
+        } that could be read.${cloudHint}`,
+      );
+    } else if (folders) {
+      lines.push(
+        `${none} due or scheduled for tomorrow were found in the files that could be read.`,
+      );
+    } else if (recurring) {
+      lines.push(`${none} are due or scheduled for tomorrow.`);
+    } else {
+      return "";
+    }
+  }
+  if (folders) {
+    lines.push(
+      `${
+        plural(folders, "folder")
+      } could not be opened, so tasks may be missing.`,
+    );
+  }
+  return lines.join("\n");
+}
+
 /** What the methods call. Tests swap `run` and `exec` here to check the wiring without the real behaviour. */
-export const behaviour = { run, exec: swampExec };
+export const behaviour = { run, exec: swampExec, top };
 
 type Log = (message: string, props?: Record<string, unknown>) => void;
 
@@ -992,10 +1430,10 @@ interface MethodContext {
   runModel?: RunModel;
 }
 
-/** The `@puddleworks/obsidian-task-scan` model type: methods `run`, `classify`, `match`, `log` and `candidates`. */
+/** The `@puddleworks/obsidian-task-scan` model type: methods `run`, `classify`, `match`, `log`, `candidates` and `top`. */
 export const model = {
   type: "@puddleworks/obsidian-task-scan",
-  version: "2026.11.10.1",
+  version: "2026.12.22.1",
   globalArguments: GlobalArgsSchema,
   upgrades: [
     {
@@ -1019,6 +1457,12 @@ export const model = {
     {
       toVersion: "2026.11.10.1",
       description: "Release for the README fix only; no settings changed",
+      upgradeAttributes: (old: Record<string, unknown>) => old,
+    },
+    {
+      toVersion: "2026.12.22.1",
+      description:
+        "Add the read-only top method, its recipe and the tasksFolder setting, which defaults to tasks, so existing settings need no change",
       upgradeAttributes: (old: Record<string, unknown>) => old,
     },
   ],
@@ -1055,6 +1499,13 @@ export const model = {
       description:
         "The answer to which tasks a swamp extension could do, from the latest scan.",
       schema: CandidatesSchema,
+      lifetime: "infinite" as const,
+      garbageCollection: 20,
+    },
+    top: {
+      description:
+        "The open tasks due or scheduled for tomorrow, highest priority first, with what could not be read.",
+      schema: TopSchema,
       lifetime: "infinite" as const,
       garbageCollection: 20,
     },
@@ -1235,6 +1686,37 @@ export const model = {
           ...candidatesAnswer(scan),
           answeredAt: new Date().toISOString(),
         });
+        return { dataHandles: [handle] };
+      },
+    },
+    top: {
+      description:
+        "Answer which open tasks are due or scheduled for tomorrow, highest priority first, reading the tasks folder now. It changes nothing but its own answer.",
+      arguments: TopArgsSchema,
+      execute: async (args: TopArgs, context: MethodContext) => {
+        const now = new Date();
+        context.logger.info("Reading the tasks folder for the top {count}", {
+          count: args.count,
+        });
+        const result: Top = {
+          ...await behaviour.top(args, context.globalArgs, {
+            now,
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            files: localFiles,
+          }),
+          answeredAt: now.toISOString(),
+        };
+        const handle = await context.writeResource("top", "top", result);
+        // Counts only: task text and note paths stay out of the logs.
+        context.logger.info(
+          "{matched} tasks for tomorrow, {recurring} recurring; read {read} of {total} files, {onlyInCloud} only in iCloud; {foldersNotOpened} folders not opened",
+          {
+            matched: result.matched,
+            recurring: result.recurring,
+            ...result.files,
+            foldersNotOpened: result.foldersNotOpened,
+          },
+        );
         return { dataHandles: [handle] };
       },
     },
