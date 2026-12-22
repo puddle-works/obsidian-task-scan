@@ -268,6 +268,32 @@ Deno.test("AC3: a code block hides only what is in it, wherever it starts and ho
     "a quoted fence inside a block": ["```", "> ```", code, "```", after],
     "on a bullet that ends first": ["- ```", `  ${code}`, after],
     "indented under a bullet": ["- item", "  ```", `  ${code}`, "  ```", after],
+    "never closed under a bullet": ["- item", "  ```", "  code", after],
+    "never closed under a tabbed bullet": ["-\titem", "\t```", "\tcode", after],
+    "never closed under a nested bullet": [
+      "- a",
+      "  1. b",
+      "",
+      "     ```",
+      `     ${code}`,
+      after,
+    ],
+    "never closed after a quote in a bullet": [
+      "- a",
+      "  > said",
+      "",
+      "  ```",
+      "  code",
+      after,
+    ],
+    "never closed under a bullet, then a quote": [
+      "- item",
+      "  ```",
+      `> ${after}`,
+    ],
+    "a checkbox with only a fence": ["- [ ] ```", "  code", "  ```", after],
+    "too far in to be a fence": ["text", "    ```", after],
+    "too far in to close one": ["```", "    ```", code, "```", after],
   };
   for (const [name, lines] of Object.entries(notes)) {
     const vault = await makeVault({ "tasks/A.md": lines.join("\n") });
@@ -276,15 +302,35 @@ Deno.test("AC3: a code block hides only what is in it, wherever it starts and ho
   }
 });
 
+Deno.test("odd long lines, such as a divider of spaced bullets, are read at once", async () => {
+  const vault = await makeVault({
+    "tasks/A.md": [
+      "-   ".repeat(5000),
+      `-${" ".repeat(20000)}x`,
+      "1.  ".repeat(5000) + "```",
+      "> ".repeat(5000),
+      "`".repeat(20000) + "x`",
+      `${"> ".repeat(5000)}~~~`,
+      `${"> ".repeat(5000)}code`,
+      `- [ ] after 📅 ${T}`,
+    ].join("\n"),
+  });
+  const started = performance.now();
+  const result = await top({ count: 5 }, vault, ENV);
+  assert(performance.now() - started < 2000, "took over 2 s");
+  assertEquals(result.tasks.map((t) => t.text), ["after"]);
+});
+
 Deno.test("AC1: tasks in a quote or a callout are listed too", async () => {
   const vault = await makeVault({
     "tasks/A.md":
-      `> [!todo] Plans\n> - [ ] quoted 📅 ${T}\n>> 1. [/] deeper 📅 ${T}\n>- [x] done 📅 ${T}`,
+      `> [!todo] Plans\n> - [ ] quoted 📅 ${T}\n>> 1. [/] deeper 📅 ${T}\n> - - [ ] two bullets 📅 ${T}\n>- [x] done 📅 ${T}`,
   });
   const result = await top({ count: 5 }, vault, ENV);
   assertEquals(result.tasks.map((t) => [t.text, t.line]), [
     ["deeper", 3],
     ["quoted", 2],
+    ["two bullets", 4],
   ]);
 });
 

@@ -49,8 +49,9 @@ when you ask, and calls no model:
 - It reads every visible Markdown note in the vault's `tasks` folder and its
   subfolders, daily notes and templates included.
 - Open (`- [ ]`) and in-progress (`- [/]`) tasks count when their 📅 or ⏳ date
-  is tomorrow, in quotes and callouts too, but not in code blocks. Dates
-  written the Dataview way (`[due:: 2026-12-23]`) don't count.
+  is tomorrow, in quotes and callouts too, but not in fenced
+  code blocks. Dates written the Dataview way (`[due:: 2026-12-23]`) don't
+  count.
 - The order is 🔺, ⏫, 🔼, no marker, 🔽, ⏬, then tasks in progress, then the
   order of the files.
 - Recurring tasks (🔁) aren't listed; the answer says how many there are.

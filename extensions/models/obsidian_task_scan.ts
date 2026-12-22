@@ -1105,60 +1105,94 @@ export function tomorrowIn(now: Date, timeZone: string): string {
     .toISOString().slice(0, 10);
 }
 
-/** A list item with a one-character checkbox: its mark, then its text. */
-const TASK_LINE = /^\s*(?:[-*+]|\d+[.)])\s+\[(.)\]\s+(.*\S)\s*$/u;
+/** An open or in-progress checkbox after a list marker: its mark, then its text. */
+const CHECKBOX = /^\[([ /])\]\s+(.*\S)$/;
 
-/** The start of a code block, which may follow list markers on its line. */
-const FENCE_START = /^((?:\s*(?:[-*+]|\d+[.)])\s+)*\s*)(`{3,}(?=[^`]*$)|~{3,})/;
+/** The start of a code block, once any list markers before it are taken off. */
+const FENCE_START = /^\s*(`{3,}(?=[^`]*$)|~{3,})/;
 
-/** How far a line is indented, counting a tab as up to four columns. */
+/** The column after this text, counting a tab as up to four columns. */
+function columnAfter(text: string, column = 0): number {
+  for (const char of text) column += char === "\t" ? 4 - column % 4 : 1;
+  return column;
+}
+
+/** The column a line's text starts at. */
 function indentOf(line: string): number {
-  let width = 0;
-  for (const char of line) {
-    if (char === "\t") width += 4 - width % 4;
-    else if (char === " ") width++;
-    else break;
+  return columnAfter(/^\s*/.exec(line)![0]);
+}
+
+/** A line without its quote marks, or without the first few, and how many went. */
+function unquoted(
+  whole: string,
+  most = Infinity,
+): { line: string; depth: number } {
+  let depth = 0;
+  let from = 0;
+  for (let at = 0; at < whole.length && depth < most; at++) {
+    if (whole[at] === ">") {
+      depth++;
+      from = at + 1;
+    } else if (whole[at].trim()) break;
   }
-  return width;
+  if (depth && whole[from] === " ") from++;
+  return { line: whole.slice(from), depth };
 }
 
 /**
  * The open and in-progress task lines of a note, in quotes and callouts too,
- * outside code blocks. A missed end of a code block would hide every task after
- * it, so this follows Markdown's own rules: a block ends at a bare fence of the
- * same kind at least as long, or where the quote or bullet it is in ends. `run`
- * keeps its simpler rule, so that a scan's results stay the same.
+ * outside fenced code blocks. A missed end of a code block would hide every
+ * task after it, so this follows Markdown's own rules: a block ends at a bare
+ * fence of the same kind at least as long, or where the quote or bullet it is
+ * in ends. `run` keeps its simpler rule, so that a scan's results stay the same.
  */
 function* openTaskLines(
   note: string,
 ): Generator<{ line: number; inProgress: boolean; raw: string }> {
-  let code: { fence: string; depth: number; indent: number } | undefined;
+  let code: { fence: string; depth: number; bullet: number } | undefined;
+  // For each depth of quote, the columns its open bullets' texts start at.
+  let bullets: number[][] = [];
   for (const [index, whole] of note.split("\n").entries()) {
-    const quote = /^(?:(?:\s*>)+ ?)?/.exec(whole)![0];
-    const depth = quote.replace(/\s/g, "").length;
-    const line = whole.slice(quote.length).trimEnd();
+    const quoted = unquoted(whole);
+    const depth = quoted.depth;
+    const line = quoted.line.trimEnd();
     if (code) {
-      const ended = depth < code.depth ||
-        (depth === code.depth && line !== "" && indentOf(line) < code.indent);
-      if (!ended) {
-        const bare = depth === code.depth && line.trim();
+      // The line as the block has it: any further ">" is part of the code.
+      const inside = unquoted(whole, code.depth).line.trimEnd();
+      const at = indentOf(inside);
+      if (depth >= code.depth && (inside === "" || at >= code.bullet)) {
+        const bare = inside.trim();
         if (
-          bare && bare.length >= code.fence.length &&
+          at < code.bullet + 4 && bare.length >= code.fence.length &&
           bare === code.fence[0].repeat(bare.length)
         ) code = undefined;
         continue;
       }
       code = undefined;
     }
-    const start = FENCE_START.exec(line);
-    if (start) {
-      const [, before, fence] = start;
-      // Only a fence that shares its line with a bullet says where that ends.
-      code = { fence, depth, indent: before.trim() ? before.length : 0 };
+    if (line === "") continue;
+    // A line further left than a bullet's text ends that bullet.
+    const indent = indentOf(line);
+    bullets = bullets.slice(0, depth + 1);
+    const open = (bullets[depth] ?? []).filter((column) => column <= indent);
+    let rest = line;
+    let column = 0;
+    for (;;) {
+      const marker = /^\s*(?:[-*+]|\d+[.)])(?:\s+|$)/.exec(rest)?.[0];
+      if (!marker) break;
+      column = columnAfter(marker, column);
+      open.push(column);
+      rest = rest.slice(marker.length);
+    }
+    bullets[depth] = open;
+    const bullet = open.at(-1) ?? 0;
+    const fence = FENCE_START.exec(rest)?.[1];
+    if (fence && (rest !== line || indent < bullet + 4)) {
+      code = { fence, depth, bullet };
       continue;
     }
-    const task = TASK_LINE.exec(line);
-    if (task && (task[1] === " " || task[1] === "/")) {
+    const task = rest !== line && CHECKBOX.exec(rest);
+    if (task) {
       yield { line: index + 1, inProgress: task[1] === "/", raw: task[2] };
     }
   }
