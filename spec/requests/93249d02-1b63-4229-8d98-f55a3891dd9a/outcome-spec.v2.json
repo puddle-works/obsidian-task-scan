@@ -1,0 +1,125 @@
+{
+  "format": "puddleworks.dev/outcome-spec/v1",
+  "request": {
+    "id": "93249d02-1b63-4229-8d98-f55a3891dd9a",
+    "title": "Recipe wanted: show me tomorrows top 5 tasks",
+    "initialDescription": "show me tomorrows top 5 tasks\n\npuddlerouter routed this turn deterministic, but no built-in recipe or\nallowlisted extension could answer it.\nSearched for: tomorrows top tasks\nFound: @swamp/gcp/tasks, @swamp/gcp/cloudtasks, @webframp/team-topology\nLogged by puddlerouter (puddlerouter:bba9ffecd10b476e).\nMoved from https://github.com/puddle-works/puddleworks-apps/issues/104.",
+    "currentProcess": "",
+    "url": "http://127.0.0.1:3002/requests/93249d02-1b63-4229-8d98-f55a3891dd9a"
+  },
+  "specification": {
+    "version": 2,
+    "problemStatement": "To plan tomorrow I open the task files in my Obsidian vault's tasks folder by hand, look for tasks due or scheduled tomorrow, and pick the most important few.",
+    "desiredOutcome": "A new version of the swamp extension @puddleworks/obsidian-task-scan, with a method that returns the top N open tasks due or scheduled for tomorrow from the Obsidian vault's tasks folder, ranked by priority. A recipe in that extension answers \"show me tomorrows top 5 tasks\" without calling a model.",
+    "scope": {
+      "in": [
+        "Open task lines (- [ ] and in-progress - [/]) in the Markdown files of the vault's tasks folder and its subfolders. The vault is the one the extension is already set up with; the folder is a new setting, tasks by default",
+        "Tasks whose due (📅) or scheduled (⏳) date is tomorrow (local date)",
+        "Ranking by Tasks priority marker (🔺, ⏫, 🔼, none, 🔽, ⏬), in-progress before open, then file order",
+        "The answer: up to N tasks, N from 1 to 50, with text, project file, priority and date, and how many matched",
+        "Saying how many recurring tasks due or scheduled for tomorrow were left out",
+        "Saying how many files could not be read, for example because they are only in iCloud"
+      ],
+      "out": [
+        "Overdue or undated tasks",
+        "Changing, scheduling or completing any task",
+        "Listing recurring tasks",
+        "Downloading files from iCloud",
+        "Gathering new todos from daily or voice notes (request #7)",
+        "OmniFocus (request #12)",
+        "Any change to what the extension's existing methods, workflow and recipe do"
+      ]
+    },
+    "constraints": [
+      "Read-only: it changes nothing but its own swamp data",
+      "Answered without calling any model",
+      "Reads local files only"
+    ],
+    "assumptions": [
+      "Tasks use the Obsidian Tasks markers for dates and priority"
+    ],
+    "acceptanceCriteria": [
+      {
+        "id": "AC1",
+        "text": "Asked \"show me tomorrows top 5 tasks\", it answers up to 5 open tasks due or scheduled for tomorrow, highest priority first, each with its text, project file, priority and date"
+      },
+      {
+        "id": "AC2",
+        "text": "Asked \"show me tomorrows top 10 tasks\", it answers up to 10"
+      },
+      {
+        "id": "AC3",
+        "text": "Done ([x]) and dropped ([-]) tasks are never listed"
+      },
+      {
+        "id": "AC4",
+        "text": "When fewer tasks match than asked for, it lists those that do and says how many"
+      },
+      {
+        "id": "AC5",
+        "text": "When every file was read and no task is due or scheduled tomorrow, the answer is \"No tasks are due or scheduled for tomorrow.\""
+      },
+      {
+        "id": "AC6",
+        "text": "A recurring task (🔁) due or scheduled for tomorrow is not listed, and the answer says how many were left out"
+      },
+      {
+        "id": "AC7",
+        "text": "When some files could not be read, the answer says how many of how many; when none could be read, it says so and never answers \"No tasks are due or scheduled for tomorrow.\""
+      },
+      {
+        "id": "AC8",
+        "text": "The extension's existing methods, workflow and recipe work as before, with the settings already in place"
+      }
+    ],
+    "recipe": {
+      "examples": [
+        {
+          "phrase": "show me tomorrows top 5 tasks",
+          "answer": "Up to 5 open tasks due or scheduled for tomorrow, highest priority first, each with its text, project file, priority and date."
+        },
+        {
+          "phrase": "show me tomorrows top 10 tasks",
+          "answer": "The same, up to 10 tasks."
+        }
+      ],
+      "pieces": [
+        {
+          "name": "count",
+          "shape": "int"
+        }
+      ],
+      "whenEmpty": "No tasks are due or scheduled for tomorrow.",
+      "candidateExtensions": [
+        "@puddleworks/obsidian-task-scan"
+      ]
+    },
+    "effects": {
+      "kind": "read",
+      "changes": []
+    },
+    "changeSummary": "A new version of an existing extension instead of a new one, recurring tasks counted but not listed, unreadable files reported, and a note's name removed."
+  },
+  "agreement": {
+    "agreedBy": {
+      "name": "owner",
+      "email": ""
+    },
+    "agreedAt": "2026-12-22T16:42:45.628Z",
+    "specHash": "007024c24cf34c0827f26c2a97c21db7ebbd27521d9b5d82e69be66145c970a3"
+  },
+  "participants": [
+    {
+      "role": "outcome_owner",
+      "name": "owner",
+      "email": ""
+    },
+    {
+      "role": "observer",
+      "name": "Intake Bot",
+      "email": ""
+    }
+  ],
+  "openQuestions": [],
+  "exportedAt": "2026-12-22T16:42:45.628Z"
+}
