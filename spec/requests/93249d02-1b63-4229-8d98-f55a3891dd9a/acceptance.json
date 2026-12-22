@@ -1,0 +1,76 @@
+{
+  "criteria": [
+    {
+      "id": "AC1",
+      "tests": [
+        "AC1: tomorrow's tasks, highest priority first, in progress before open, then file and line",
+        "AC1: asked for 5, it answers 5 of them, each with text, file, priority and date",
+        "AC1: tasks in a quote or a callout are listed too",
+        "the recipe's pattern takes the agreed phrases with a count from 1 to 50, and nothing else",
+        "the recipe calls top once with the count, names its request and keeps the agreed empty text"
+      ]
+    },
+    {
+      "id": "AC2",
+      "tests": [
+        "AC2: asked for 10 it answers 10, and 50 are all shown past the engine's 20 lines",
+        "AC2: the count is a whole number from 1 to 50, with no default",
+        "the recipe's pattern takes the agreed phrases with a count from 1 to 50, and nothing else"
+      ]
+    },
+    {
+      "id": "AC3",
+      "tests": [
+        "AC3: done, dropped and other marks are never listed, nor a line in a code fence",
+        "AC3: a code block hides only what is in it, wherever it starts and however it ends",
+        "AC1: tasks in a quote or a callout are listed too"
+      ]
+    },
+    {
+      "id": "AC4",
+      "tests": [
+        "AC4: with fewer than asked for, it lists them and says how many"
+      ]
+    },
+    {
+      "id": "AC5",
+      "tests": [
+        "AC5: with everything read and nothing due, the answer is exactly the agreed sentence"
+      ]
+    },
+    {
+      "id": "AC6",
+      "tests": [
+        "AC6: recurring tasks are counted, not listed, alone or beside others"
+      ]
+    },
+    {
+      "id": "AC7",
+      "tests": [
+        "AC7: some files unreadable, with tasks found, none found, and only recurring ones",
+        "AC7: when no file can be read, it says so and never that nothing is due",
+        "AC7: folders that can't be opened are counted apart from files",
+        "AC7: when the tasks folder can't be opened, it says so",
+        "AC7: a file only in iCloud is counted and never opened",
+        "the hidden stub an older macOS leaves for an iCloud note counts as not read"
+      ]
+    },
+    {
+      "id": "AC8",
+      "tests": [
+        "AC8: settings from before this version still parse, and the version has its upgrade",
+        "lists trimmed tasks in path then line order, including nested and numbered markers",
+        "excludes other checkbox states, plain text and empty tasks",
+        "handles CRLF and skips both kinds of fenced code blocks",
+        "each task carries the nearest heading above it, outside code fences"
+      ],
+      "manual": [
+        {
+          "check": "Round 3: git diff 8849404 6a1b4eb changes the model file only in openTaskLines and the patterns and helpers it uses, so run and the other methods are as in round 2, and both older workflow files are unchanged from 9292101. Carried from round 2: the code from after the settings schema to the end of candidatesAnswer was byte-identical to 9292101. Carried from round 1: an instance marked 2026.11.10.1 with no tasksFolder ran both run and top in a throwaway swamp repo.",
+          "by": "independent reviewer",
+          "passed": true
+        }
+      ]
+    }
+  ]
+}

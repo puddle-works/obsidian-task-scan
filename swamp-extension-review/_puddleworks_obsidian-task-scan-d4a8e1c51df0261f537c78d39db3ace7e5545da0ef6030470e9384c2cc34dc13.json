@@ -1,0 +1,82 @@
+{
+  "extension": "@puddleworks/obsidian-task-scan",
+  "version": "2026.12.22.1",
+  "reviewedAt": "2026-12-22T17:08:43Z",
+  "dimensions": [
+    {
+      "id": "credentials-secrets",
+      "verdict": "pass",
+      "note": "Carried from round 2: top takes no credential and makes no network call; no new permission or secret."
+    },
+    {
+      "id": "logging-quality",
+      "verdict": "pass",
+      "note": "Carried from round 2: top logs at info on entry and completion, counts only, pinned by a test."
+    },
+    {
+      "id": "error-handling",
+      "verdict": "pass",
+      "note": "Carried from round 2: a vault folder without permissions is answered as not opened, with no path shown; a missing folder gives an error naming the two settings."
+    },
+    {
+      "id": "testing-completeness",
+      "verdict": "pass",
+      "note": "108 tests pass. Run on round 2's code, the extended code-block test fails and the new test of odd long lines does not finish, so both check the fixes for D1 and D2. Two rare shapes have no test (E1, E2, low)."
+    },
+    {
+      "id": "idempotency-resilience",
+      "verdict": "pass",
+      "note": "17 kinds of hostile line or note, up to 2.3 million characters, were timed: 15 took under 50 ms, including a divider of 50,000 bullets. The other two, 30,000 spaces before a rare line separator or a lone carriage return, took 0.6 to 0.8 s (E2, low). Seven hostile task texts through top took 21 ms or less each."
+    },
+    {
+      "id": "api-contracts",
+      "verdict": "na",
+      "note": "Carried from round 2: the change calls no external API."
+    },
+    {
+      "id": "resource-management",
+      "verdict": "pass",
+      "note": "The fixes open no handle. The bullet columns kept per quote depth stay within one note; notes of up to 2.3 million characters with deep nesting took under 50 ms."
+    },
+    {
+      "id": "published-surface-hygiene",
+      "verdict": "pass",
+      "note": "The README and test lines added this round use made-up text, and a search of all added lines finds no home path; the one email address is a you@example.com placeholder."
+    },
+    {
+      "id": "schema-strictness",
+      "verdict": "pass",
+      "note": "Carried from round 2: plain z.object without passthrough; the schemas did not change this round."
+    },
+    {
+      "id": "lifetime-gc",
+      "verdict": "pass",
+      "note": "Carried from round 2: lifetime infinite and garbageCollection 20."
+    },
+    {
+      "id": "crud-completeness",
+      "verdict": "na",
+      "note": "Carried from round 2: top is a read-only answer, not a managed resource."
+    },
+    {
+      "id": "preflight-checks",
+      "verdict": "na",
+      "note": "Carried from round 2: the new method changes nothing but its own swamp data."
+    },
+    {
+      "id": "instance-names",
+      "verdict": "pass",
+      "note": "Carried from round 2: only top writes the top spec, under the one name top."
+    },
+    {
+      "id": "data-access",
+      "verdict": "pass",
+      "note": "Carried from round 2: top reads no stored state and writes through writeResource only."
+    },
+    {
+      "id": "version-upgrades",
+      "verdict": "pass",
+      "note": "Carried from round 2: model and manifest versions match and the upgrade entry leaves settings as they are."
+    }
+  ]
+}
