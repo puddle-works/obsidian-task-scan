@@ -169,60 +169,38 @@ export async function run(
     !excluded.some((f) => path === f || path.startsWith(`${f}/`))
   ).sort();
   const tasks: Task[] = [];
+  const taskLine = /^\s*(?:[-*+]|\d+[.)])\s+\[ \]\s+(.*\S)\s*$/;
   for (const path of notes) {
-    const note = await Deno.readTextFile(`${root}/${path}`);
-    for (const { line, raw, heading } of taskLines(note, " ")) {
-      const { text, recurrence } = splitTasksFields(raw);
-      const task: Task = { path, line, text };
-      if (heading) task.heading = heading;
-      if (recurrence) task.recurrence = recurrence;
-      tasks.push(task);
+    const lines = (await Deno.readTextFile(`${root}/${path}`)).split("\n");
+    let fence: "```" | "~~~" | undefined;
+    let heading: string | undefined;
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index].replace(/\r$/, "");
+      const marker = /^\s*(```|~~~)/.exec(line)?.[1] as
+        | "```"
+        | "~~~"
+        | undefined;
+      if (marker && (!fence || marker === fence)) {
+        fence = fence ? undefined : marker;
+        continue;
+      }
+      if (fence) continue;
+      const title = HEADING.exec(line)?.[1].trim();
+      if (title) {
+        heading = title;
+        continue;
+      }
+      const match = taskLine.exec(line);
+      if (match) {
+        const { text, recurrence } = splitTasksFields(match[1].trim());
+        const task: Task = { path, line: index + 1, text };
+        if (heading) task.heading = heading;
+        if (recurrence) task.recurrence = recurrence;
+        tasks.push(task);
+      }
     }
   }
   return tasks;
-}
-
-/** A list item with a one-character checkbox: its mark, then its text. */
-const TASK_LINE = /^\s*(?:[-*+]|\d+[.)])\s+\[(.)\]\s+(.*\S)\s*$/u;
-
-/** A task line of a note, as written. */
-interface TaskLine {
-  /** 1-based line number. */
-  line: number;
-  /** The character in the checkbox. */
-  mark: string;
-  /** The text after the checkbox, trimmed, Obsidian Tasks fields included. */
-  raw: string;
-  /** The nearest heading above it, if there is one. */
-  heading?: string;
-}
-
-/** The task lines of a note with one of these marks, outside code fences. */
-function* taskLines(note: string, marks: string): Generator<TaskLine> {
-  const lines = note.split("\n");
-  let fence: "```" | "~~~" | undefined;
-  let heading: string | undefined;
-  for (let index = 0; index < lines.length; index++) {
-    const line = lines[index].replace(/\r$/, "");
-    const marker = /^\s*(```|~~~)/.exec(line)?.[1] as
-      | "```"
-      | "~~~"
-      | undefined;
-    if (marker && (!fence || marker === fence)) {
-      fence = fence ? undefined : marker;
-      continue;
-    }
-    if (fence) continue;
-    const title = HEADING.exec(line)?.[1].trim();
-    if (title) {
-      heading = title;
-      continue;
-    }
-    const match = TASK_LINE.exec(line);
-    if (match && marks.includes(match[1])) {
-      yield { line: index + 1, mark: match[1], raw: match[2].trim(), heading };
-    }
-  }
 }
 
 /** Emoji that start an Obsidian Tasks field, each optionally followed by U+FE0F. */
@@ -1071,6 +1049,8 @@ export type FileInfo = Pick<Deno.FileInfo, "size" | "blocks">;
 export interface VaultFiles {
   /** A folder's entries. */
   list: (path: string) => Promise<Deno.DirEntry[]>;
+  /** An entry's details, without following a link. */
+  lstat: (path: string) => Promise<Deno.FileInfo>;
   /** A file's details, following a link. */
   stat: (path: string) => Promise<Deno.FileInfo>;
   /** A file's text. */
@@ -1094,6 +1074,7 @@ export function onlyInCloud(
 /** The real files. */
 export const localFiles: VaultFiles = {
   list: (path) => Array.fromAsync(Deno.readDir(path)),
+  lstat: (path) => Deno.lstat(path),
   stat: (path) => Deno.stat(path),
   read: (path) => Deno.readTextFile(path),
   onlyInCloud: (info) => onlyInCloud(info),
@@ -1124,6 +1105,65 @@ export function tomorrowIn(now: Date, timeZone: string): string {
     .toISOString().slice(0, 10);
 }
 
+/** A list item with a one-character checkbox: its mark, then its text. */
+const TASK_LINE = /^\s*(?:[-*+]|\d+[.)])\s+\[(.)\]\s+(.*\S)\s*$/u;
+
+/** The start of a code block, which may follow list markers on its line. */
+const FENCE_START = /^((?:\s*(?:[-*+]|\d+[.)])\s+)*\s*)(`{3,}(?=[^`]*$)|~{3,})/;
+
+/** How far a line is indented, counting a tab as up to four columns. */
+function indentOf(line: string): number {
+  let width = 0;
+  for (const char of line) {
+    if (char === "\t") width += 4 - width % 4;
+    else if (char === " ") width++;
+    else break;
+  }
+  return width;
+}
+
+/**
+ * The open and in-progress task lines of a note, in quotes and callouts too,
+ * outside code blocks. A missed end of a code block would hide every task after
+ * it, so this follows Markdown's own rules: a block ends at a bare fence of the
+ * same kind at least as long, or where the quote or bullet it is in ends. `run`
+ * keeps its simpler rule, so that a scan's results stay the same.
+ */
+function* openTaskLines(
+  note: string,
+): Generator<{ line: number; inProgress: boolean; raw: string }> {
+  let code: { fence: string; depth: number; indent: number } | undefined;
+  for (const [index, whole] of note.split("\n").entries()) {
+    const quote = /^(?:(?:\s*>)+ ?)?/.exec(whole)![0];
+    const depth = quote.replace(/\s/g, "").length;
+    const line = whole.slice(quote.length).trimEnd();
+    if (code) {
+      const ended = depth < code.depth ||
+        (depth === code.depth && line !== "" && indentOf(line) < code.indent);
+      if (!ended) {
+        const bare = depth === code.depth && line.trim();
+        if (
+          bare && bare.length >= code.fence.length &&
+          bare === code.fence[0].repeat(bare.length)
+        ) code = undefined;
+        continue;
+      }
+      code = undefined;
+    }
+    const start = FENCE_START.exec(line);
+    if (start) {
+      const [, before, fence] = start;
+      // Only a fence that shares its line with a bullet says where that ends.
+      code = { fence, depth, indent: before.trim() ? before.length : 0 };
+      continue;
+    }
+    const task = TASK_LINE.exec(line);
+    if (task && (task[1] === " " || task[1] === "/")) {
+      yield { line: index + 1, inProgress: task[1] === "/", raw: task[2] };
+    }
+  }
+}
+
 /** What was found under the tasks folder, before any note is read. */
 interface NoteList {
   /** Vault-relative paths of the notes to read. */
@@ -1135,7 +1175,8 @@ interface NoteList {
   foldersNotOpened: number;
 }
 
-const CLOUD_STUB = /^\..+\.md\.icloud$/;
+const CLOUD_STUB = /^\..+\.md\.icloud$/i;
+const isNote = (name: string) => name.toLowerCase().endsWith(".md");
 
 /**
  * List every visible note under a folder, without leaving any out silently:
@@ -1167,7 +1208,7 @@ async function listAllNotes(
           // A broken link: its name says whether it was meant to be a note.
         }
         if (isFolder) found.foldersNotOpened++;
-        else if (entry.name.endsWith(".md")) found.linked++;
+        else if (isNote(entry.name)) found.linked++;
       } else if (entry.isDirectory) {
         let inside: Deno.DirEntry[];
         try {
@@ -1177,7 +1218,7 @@ async function listAllNotes(
           continue;
         }
         await visit(path, inside);
-      } else if (entry.name.endsWith(".md")) {
+      } else if (isNote(entry.name)) {
         found.notes.push(path);
       }
     }
@@ -1187,8 +1228,15 @@ async function listAllNotes(
   return found;
 }
 
-/** The tasks folder relative to the vault root; "" is the vault itself. */
-async function tasksFolderIn(root: string, setting: string): Promise<string> {
+/**
+ * The tasks folder relative to the vault root; "" is the vault itself, and
+ * undefined means the system won't let it be looked at.
+ */
+async function tasksFolderIn(
+  root: string,
+  setting: string,
+  files: VaultFiles,
+): Promise<string | undefined> {
   const parts = setting.split("/").filter((p) => p && p !== ".");
   const outside = new Error(
     "The tasksFolder setting must name a folder inside the vault, not a link or a path out of it.",
@@ -1198,9 +1246,9 @@ async function tasksFolderIn(root: string, setting: string): Promise<string> {
   try {
     for (const part of parts) {
       path += `/${part}`;
-      if ((await Deno.lstat(path)).isSymlink) throw outside;
+      if ((await files.lstat(path)).isSymlink) throw outside;
     }
-    if (!(await Deno.stat(path)).isDirectory) throw new Deno.errors.NotFound();
+    if (!(await files.stat(path)).isDirectory) throw new Deno.errors.NotFound();
   } catch (e) {
     if (
       e instanceof Deno.errors.NotFound ||
@@ -1210,7 +1258,8 @@ async function tasksFolderIn(root: string, setting: string): Promise<string> {
         "There is no such folder in the vault: check the vaultPath and tasksFolder settings.",
       );
     }
-    throw e;
+    if (e === outside) throw e;
+    return undefined;
   }
   return parts.join("/");
 }
@@ -1223,12 +1272,10 @@ const PRIORITY_MARKS: Record<string, TopTask["priority"]> = {
   "⏬": "lowest",
 };
 
-/** The last date after a marker, which is the one Obsidian Tasks goes by. */
+/** The first date after a marker: of two, Obsidian Tasks goes by that one. */
 function dateAfter(mark: string, raw: string): string | undefined {
-  const dates = raw.matchAll(
-    new RegExp(`${mark}\\uFE0F?\\s*(\\d{4}-\\d{2}-\\d{2})`, "gu"),
-  );
-  const date = [...dates].at(-1)?.[1];
+  const date = new RegExp(`${mark}\\uFE0F?\\s*(\\d{4}-\\d{2}-\\d{2})`, "u")
+    .exec(raw)?.[1];
   return date && z.iso.date().safeParse(date).success ? date : undefined;
 }
 
@@ -1247,12 +1294,13 @@ export async function top(
   const folder = await tasksFolderIn(
     root,
     GlobalArgsSchema.parse(settings).tasksFolder,
+    files,
   );
   const date = tomorrowIn(env.now, env.timeZone);
 
   let list: NoteList | undefined;
   try {
-    list = await listAllNotes(root, folder, files);
+    if (folder !== undefined) list = await listAllNotes(root, folder, files);
   } catch {
     // The folder exists but can't be listed: the answer says so.
   }
@@ -1272,7 +1320,7 @@ export async function top(
       continue;
     }
     read++;
-    for (const { line, mark, raw } of taskLines(note, " /")) {
+    for (const { line, inProgress, raw } of openTaskLines(note)) {
       const due = dateAfter("📅", raw);
       const scheduled = dateAfter("⏳", raw);
       if (due !== date && scheduled !== date) continue;
@@ -1281,13 +1329,13 @@ export async function top(
         recurring++;
         continue;
       }
-      const marker = [...raw.matchAll(/🔺|⏫|🔼|🔽|⏬/gu)].at(-1)?.[0];
+      const marker = /🔺|⏫|🔼|🔽|⏬/u.exec(raw)?.[0];
       matched.push({
         path,
         line,
         text,
         priority: marker ? PRIORITY_MARKS[marker] : "none",
-        inProgress: mark === "/",
+        inProgress,
         ...(due ? { due } : {}),
         ...(scheduled ? { scheduled } : {}),
       });
@@ -1382,9 +1430,11 @@ function topAnswer(facts: Omit<Top, "answeredAt" | "blocks">): string {
     lines.push(...recurringLine);
     if (unread && !files.read) {
       lines.push(
-        `None of the ${
-          plural(files.total, "file")
-        } could be read, so tomorrow's tasks are not known.${cloudHint}`,
+        `${
+          files.total === 1
+            ? "The only file could not"
+            : `None of the ${files.total} files could`
+        } be read, so tomorrow's tasks are not known.${cloudHint}`,
       );
     } else if (unread) {
       lines.push(

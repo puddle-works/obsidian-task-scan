@@ -64,6 +64,10 @@ function failing(...endings: string[]): TopEnv {
     ...ENV,
     files: {
       ...localFiles,
+      lstat: async (path) => {
+        if (endings.includes("/vault itself")) check(path + "/vault itself");
+        return await localFiles.lstat(path);
+      },
       list: async (path) => {
         check(path);
         return await localFiles.list(path);
@@ -243,6 +247,58 @@ Deno.test("AC3: done, dropped and other marks are never listed, nor a line in a 
   assertEquals(result.tasks.map((t) => t.text), ["numbered", "nested"]);
 });
 
+Deno.test("AC3: a code block hides only what is in it, wherever it starts and however it ends", async () => {
+  const code = `- [ ] sample 📅 ${T}`;
+  const after = `- [ ] after 📅 ${T}`;
+  const notes: Record<string, string[]> = {
+    "on a bullet": ["- ```js", "  code", "  ```", after],
+    "a one-line span": ["```code``` in a sentence", after],
+    "longer than the fence inside it": [
+      "````md",
+      "```",
+      code,
+      "```",
+      code,
+      "````",
+      after,
+    ],
+    "tildes round backticks": ["~~~", "```", code, "~~~", after],
+    "an info string is no closing fence": ["```", "```js", code, "```", after],
+    "in a quote that ends first": ["> ```", `> ${code}`, "", after],
+    "a quoted fence inside a block": ["```", "> ```", code, "```", after],
+    "on a bullet that ends first": ["- ```", `  ${code}`, after],
+    "indented under a bullet": ["- item", "  ```", `  ${code}`, "  ```", after],
+  };
+  for (const [name, lines] of Object.entries(notes)) {
+    const vault = await makeVault({ "tasks/A.md": lines.join("\n") });
+    const result = await top({ count: 50 }, vault, ENV);
+    assertEquals(result.tasks.map((t) => t.text), ["after"], name);
+  }
+});
+
+Deno.test("AC1: tasks in a quote or a callout are listed too", async () => {
+  const vault = await makeVault({
+    "tasks/A.md":
+      `> [!todo] Plans\n> - [ ] quoted 📅 ${T}\n>> 1. [/] deeper 📅 ${T}\n>- [x] done 📅 ${T}`,
+  });
+  const result = await top({ count: 5 }, vault, ENV);
+  assertEquals(result.tasks.map((t) => [t.text, t.line]), [
+    ["deeper", 3],
+    ["quoted", 2],
+  ]);
+});
+
+Deno.test("with two dates or priorities of a kind, the first counts, as in Obsidian Tasks", async () => {
+  const vault = await makeVault({
+    "tasks/A.md":
+      `- [ ] yes 🔺 📅 ${T} ⏬ 📅 2026-12-30\n- [ ] no 📅 2026-12-30 📅 ${T}`,
+  });
+  const result = await top({ count: 5 }, vault, ENV);
+  assertEquals(result.tasks.map((t) => [t.text, t.priority, t.due]), [
+    ["yes", "highest", T],
+  ]);
+});
+
 Deno.test("AC4: with fewer than asked for, it lists them and says how many", async () => {
   const vault = await makeVault({
     "tasks/A.md": `- [ ] one 📅 ${T}\n- [ ] two 📅 ${T}`,
@@ -287,6 +343,7 @@ Deno.test("nothing is passed over: daily-named notes, excluded folders and subfo
     "tasks/deep/er/D.md": `- [ ] deep 📅 ${T}`,
     "Other/O.md": `- [ ] outside the folder 📅 ${T}`,
     "tasks/.hidden/H.md": `- [ ] hidden 📅 ${T}`,
+    "tasks/loud/L.MD": `- [ ] capitals 📅 ${T}`,
     "tasks/notes.txt": `- [ ] text 📅 ${T}`,
   });
   const result = await top(
@@ -294,8 +351,13 @@ Deno.test("nothing is passed over: daily-named notes, excluded folders and subfo
     { ...vault, excludeFolders: ["tasks/Templates", "Templates"] },
     ENV,
   );
-  assertEquals(result.tasks.map((t) => t.text), ["daily", "template", "deep"]);
-  assertEquals(result.files, { read: 3, total: 3, onlyInCloud: 0 });
+  assertEquals(result.tasks.map((t) => t.text), [
+    "daily",
+    "template",
+    "deep",
+    "capitals",
+  ]);
+  assertEquals(result.files, { read: 4, total: 4, onlyInCloud: 0 });
 });
 
 Deno.test("AC6: recurring tasks are counted, not listed, alone or beside others", async () => {
@@ -358,6 +420,11 @@ Deno.test("AC7: when no file can be read, it says so and never that nothing is d
     text,
     "None of the 2 files could be read, so tomorrow's tasks are not known.",
   );
+  const one = await makeVault({ "tasks/A.md": "x" });
+  assertEquals(
+    await shown(await top({ count: 5 }, one, failing(".md"))),
+    "The only file could not be read, so tomorrow's tasks are not known.",
+  );
 });
 
 Deno.test("AC7: folders that can't be opened are counted apart from files", async () => {
@@ -382,10 +449,13 @@ Deno.test("AC7: folders that can't be opened are counted apart from files", asyn
 
 Deno.test("AC7: when the tasks folder can't be opened, it says so", async () => {
   const vault = await makeVault({ "tasks/A.md": `- [ ] one 📅 ${T}` });
-  assertEquals(
-    await shown(await top({ count: 5 }, vault, failing("/tasks"))),
-    "The tasks folder could not be opened, so tomorrow's tasks are not known.",
-  );
+  for (const shut of ["/tasks", "/vault itself"]) {
+    assertEquals(
+      await shown(await top({ count: 5 }, vault, failing(shut))),
+      "The tasks folder could not be opened, so tomorrow's tasks are not known.",
+      shut,
+    );
+  }
 });
 
 Deno.test("AC7: a file only in iCloud is counted and never opened", async () => {
